@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>AI 自動攝影車 — 取景大腦 v2.1 (固定高度版)</title>
+<title>AI 自動攝影車 — 取景大腦 v2.2 (固定高度版 + 手動測試)</title>
 
 <!-- 鎖定版本：避免 CDN 更新造成展示當天掛掉。若載入失敗，把 @版本號 拿掉再試。 -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
@@ -45,6 +45,33 @@
   .count{left:50%;top:44%;transform:translate(-50%,-50%);font-size:110px;font-weight:800;text-shadow:0 0 40px rgba(0,0,0,.9);pointer-events:none;opacity:.95}
   .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:20;transition:opacity .12s}
   .hide{display:none!important}
+
+  /* ── 手動模式面板 ───────────────────────────── */
+  body.manual .modes, body.manual .status, body.manual .dock, body.manual .count{display:none!important}
+  .man{top:calc(env(safe-area-inset-top) + 58px);bottom:calc(env(safe-area-inset-bottom) + 8px);left:8px;right:8px;
+       background:rgba(12,12,16,.88);border:1px solid rgba(255,255,255,.18);border-radius:16px;backdrop-filter:blur(12px);
+       padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow:auto;user-select:none;-webkit-user-select:none;touch-action:none}
+  .manHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+  .manHead .sub{opacity:.65;font-size:12px}
+  .manHead label{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .manHead input{width:140px;accent-color:#00e5ff}
+  .manBody{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;flex:1;align-items:flex-start}
+  .manCol{display:flex;flex-direction:column;gap:6px;align-items:center}
+  .manTitle{font-size:12px;opacity:.7;letter-spacing:1px}
+  .car{display:grid;grid-template-columns:auto 54px auto;grid-template-rows:auto auto;gap:6px 8px;align-items:center}
+  .carBody{grid-column:2;grid-row:1/3;align-self:stretch;border:2px solid rgba(255,255,255,.35);border-radius:8px;
+           display:flex;align-items:flex-start;justify-content:center;font-size:11px;padding-top:4px;opacity:.8}
+  .wheel{display:flex;flex-direction:column;align-items:center;gap:4px;background:rgba(255,255,255,.05);border-radius:10px;padding:6px}
+  .wlab{font-size:12px;text-align:center;line-height:1.25}
+  .wst{display:inline-block;min-width:44px;padding:1px 6px;border-radius:6px;font-size:12px;font-weight:700;background:rgba(255,255,255,.08)}
+  .wst.f{background:#1e8e4e} .wst.b{background:#b8442f}
+  .wbtns{display:flex;gap:6px}
+  .mb{min-width:54px;height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(40,40,48,.95);
+      color:#fff;font-size:14px;cursor:pointer;touch-action:none}
+  .mb.held{background:#00b4dc;border-color:#00e5ff;font-weight:700}
+  .pad{display:grid;grid-template-columns:repeat(3,76px);grid-template-rows:repeat(3,46px);gap:6px}
+  .pad .mb{width:100%;height:100%;min-width:0;font-size:13px}
+  .hint{font-size:12px;opacity:.8;text-align:center;max-width:260px;min-height:32px}
 </style>
 </head>
 <body>
@@ -55,6 +82,7 @@
 
   <div class="hud topbar">
     <div id="bleBtn" class="chip act">連接小車</div>
+    <div id="manBtn" class="chip act">手動模式</div>
     <div class="spacer"></div>
     <div id="tele" class="chip mono">FPS -- · TX --</div>
   </div>
@@ -73,6 +101,54 @@
     <div id="shutter" class="shutter"></div>
     <div id="estopBtn" class="pill stop">停止</div>
   </div>
+
+  <!-- 手動模式：按住才會轉，放開立刻停 -->
+  <div id="manPanel" class="hud man hide">
+    <div class="manHead">
+      <b>手動模式 · 馬達接線測試</b>
+      <span class="sub">按住才會轉，放開即停（請先把車架高，輪子懸空）</span>
+      <label>速度 <input id="manSpd" type="range" min="20" max="100" step="5" value="40"><span id="manSpdV">40</span></label>
+    </div>
+    <div class="manBody">
+      <div class="manCol">
+        <div class="manTitle">單輪測試（從車子上方看）</div>
+        <div class="car">
+          <div class="wheel" style="grid-column:1;grid-row:1">
+            <div class="wlab">左前 FL<br><span class="wst" id="ws0">停</span></div>
+            <div class="wbtns"><button class="mb" data-wheel="0" data-dir="1">前▲</button><button class="mb" data-wheel="0" data-dir="-1">後▼</button></div>
+          </div>
+          <div class="carBody">車頭 ↑</div>
+          <div class="wheel" style="grid-column:3;grid-row:1">
+            <div class="wlab">右前 FR<br><span class="wst" id="ws1">停</span></div>
+            <div class="wbtns"><button class="mb" data-wheel="1" data-dir="1">前▲</button><button class="mb" data-wheel="1" data-dir="-1">後▼</button></div>
+          </div>
+          <div class="wheel" style="grid-column:1;grid-row:2">
+            <div class="wlab">左後 RL<br><span class="wst" id="ws2">停</span></div>
+            <div class="wbtns"><button class="mb" data-wheel="2" data-dir="1">前▲</button><button class="mb" data-wheel="2" data-dir="-1">後▼</button></div>
+          </div>
+          <div class="wheel" style="grid-column:3;grid-row:2">
+            <div class="wlab">右後 RR<br><span class="wst" id="ws3">停</span></div>
+            <div class="wbtns"><button class="mb" data-wheel="3" data-dir="1">前▲</button><button class="mb" data-wheel="3" data-dir="-1">後▼</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="manCol">
+        <div class="manTitle">整車</div>
+        <div class="pad">
+          <button class="mb" data-act="ccw">↺ 左轉</button>
+          <button class="mb" data-act="f">▲ 前進</button>
+          <button class="mb" data-act="cw">右轉 ↻</button>
+          <button class="mb" data-act="l">◀ 左移</button>
+          <div></div>
+          <button class="mb" data-act="r">右移 ▶</button>
+          <div></div>
+          <button class="mb" data-act="b">▼ 後退</button>
+          <div></div>
+        </div>
+        <div id="manHint" class="hint">按住任一按鈕，左圖會顯示每顆輪子「應該」轉的方向，對照實際轉向</div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -82,7 +158,7 @@
    固定高度版 — 沒有電動推桿
    · 垂直構圖完全交給雲台 tilt
    · 封包格式維持 $D,vx,vy,yaw,lift,pan,tilt#，lift 永遠送 0
-     → ESP32 韌體不用改，推桿腳位空著不接即可
+     → 控制板 韌體不用改，推桿腳位空著不接即可
    ═══════════════════════════════════════════════════════════ */
 
 /* ═══════════════════════════════════════════════════════════
@@ -141,7 +217,7 @@ const S = {
   errX:0, errY:0, errScale:0, scaleConf:1, torso:0,
   pan:TUNE.panCenter, tilt:TUNE.tiltCenter,
   vx:0, vy:0, yaw:0,
-  mode:"full", auto:true, estop:false,
+  mode:"full", auto:true, estop:false, manual:false,
   locked:false, lockAt:0, lastShot:0, counting:false,
   tiltSat:false,                // 雲台已頂到俯仰極限 → 固定高度不夠用
   fps:0, connected:false, note:"初始化中…", warn:false
@@ -155,8 +231,8 @@ const dead  = (v,d) => Math.abs(v)<d ? 0 : v - Math.sign(v)*d;
    3. 藍牙 (Nordic UART Service)
    ═══════════════════════════════════════════════════════════ */
 const NUS  = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // 手機 → ESP32
-const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // ESP32 → 手機（電量等）
+const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // 手機 → 控制板
+const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // 控制板 → 手機（電量等）
 
 let bleDev = null, rxChar = null, bleBusy = false, txCount = 0, canWriteNR = false;
 
@@ -176,14 +252,14 @@ $("bleBtn").onclick = async () => {
     rxChar = await svc.getCharacteristic(NUS_RX);
     canWriteNR = rxChar.properties.writeWithoutResponse;
 
-    // 選配：訂閱 ESP32 回傳（電量等）
+    // 選配：訂閱 控制板 回傳（電量等）
     try {
       const txChar = await svc.getCharacteristic(NUS_TX);
       await txChar.startNotifications();
       txChar.addEventListener('characteristicvaluechanged', e => {
         onTelemetry(new TextDecoder().decode(e.target.value));
       });
-    } catch (_) { /* ESP32 沒開 TX 也能運作 */ }
+    } catch (_) { /* 控制板 沒開 TX 也能運作 */ }
 
     S.connected = true;
     $("bleBtn").textContent = "已連線";
@@ -210,8 +286,13 @@ async function bleSend(str) {
   bleBusy = true;
   try {
     const buf = new TextEncoder().encode(str + "\n");
-    if (canWriteNR) await rxChar.writeValueWithoutResponse(buf);
-    else            await rxChar.writeValue(buf);
+    // 分成每段 20 bytes 依序送出：BLE 預設一次只能寫 20 bytes，
+    // 控制板端會把收到的片段接回完整的一行再解析
+    for (let i = 0; i < buf.length; i += 20) {
+      const part = buf.slice(i, i + 20);
+      if (canWriteNR) await rxChar.writeValueWithoutResponse(part);
+      else            await rxChar.writeValue(part);
+    }
     txCount++;
     return true;
   } catch (e) {
@@ -224,9 +305,11 @@ let lastTele = "";
 function onTelemetry(line) { lastTele = line.trim(); }
 
 /* ═══════════════════════════════════════════════════════════
-   4. 控制迴路（固定 20Hz，與視覺 FPS 解耦 → ESP32 watchdog 才穩）
+   4. 控制迴路（固定 20Hz，與視覺 FPS 解耦 → 控制板 watchdog 才穩）
    ═══════════════════════════════════════════════════════════ */
 function controlTick() {
+  if (S.manual) { manualTick(); updateTele(); return; }   // 手動模式：不跑自動追蹤、不自動拍照
+
   const now = performance.now();
   const dt  = 1 / TUNE.sendHz;
   const fresh = S.hasTarget && (now - S.lastPoseAt) < TUNE.poseTimeout;
@@ -282,8 +365,10 @@ function controlTick() {
     else if (ey !== 0)    setNote(ey > 0 ? "雲台下俯對準" : "雲台上仰對準", false);
     else                  setNote("微調構圖…", false);
   }
+
   // 倒數拍照中 → 強制車體靜止，避免快門瞬間還有殘餘晃動
   if (S.counting) { tvx = 0; tyaw = 0; }
+
   // 加減速限制：麥克納姆輪突然給滿值會打滑 + 電流尖峰
   S.vx  += clamp(tvx  - S.vx,  -TUNE.slew, TUNE.slew);
   S.yaw += clamp(tyaw - S.yaw, -TUNE.slew, TUNE.slew);
@@ -295,13 +380,108 @@ function controlTick() {
   }
 
   /* 封包格式維持不變：$D,vx,vy,yaw,lift,pan,tilt#
-     第 4 欄 lift 固定送 0 → ESP32 韌體不用改，推桿腳位空接即可          */
+     第 4 欄 lift 固定送 0 → 控制板 韌體不用改，推桿腳位空接即可          */
   bleSend(`$D,${S.vx|0},${S.vy|0},${S.yaw|0},0,${S.pan|0},${S.tilt|0}#`);
 
-  $("tele").textContent = `FPS ${S.fps} · TX ${txCount}` + (lastTele ? " · " + lastTele : "");
+  updateTele();
   $("status").classList.toggle("lock", S.locked && !S.tiltSat);
 }
 setInterval(controlTick, 1000 / TUNE.sendHz);
+
+function updateTele() {
+  $("tele").textContent = `FPS ${S.fps} · TX ${txCount}` + (lastTele ? " · " + lastTele : "");
+}
+
+/* ═══════════════════════════════════════════════════════════
+   4b. 手動模式（馬達接線測試）
+   · 單輪：送 $M,fl,fr,rl,rr# → 控制板直接驅動那一顆，不經運動學
+   · 整車：送 $D,vx,vy,yaw,... → 與自動模式相同的麥克納姆運動學
+   · 按住才送速度，放開送 0；手機每 50 ms 一包，控制板 300 ms 沒收到就停
+   ═══════════════════════════════════════════════════════════ */
+const MAN = { wheel: -1, wdir: 0, act: null, spd: 40 };
+const ACT_NAME = { f:"前進", b:"後退", l:"向左平移", r:"向右平移", cw:"原地右轉", ccw:"原地左轉" };
+const WHEEL_NAME = ["左前", "右前", "左後", "右後"];
+
+// 與韌體相同的運動學，算出每顆輪子「應該」的方向（顯示用）
+function mecanum(vx, vy, yaw) {
+  return [vx + vy + yaw, vx - vy - yaw, vx - vy + yaw, vx + vy - yaw];
+}
+function actToVel(a, v) {
+  return { f:[v,0,0], b:[-v,0,0], r:[0,v,0], l:[0,-v,0], cw:[0,0,v], ccw:[0,0,-v] }[a] || [0,0,0];
+}
+
+function showWheels(w) {
+  for (let i = 0; i < 4; i++) {
+    const el = $("ws" + i);
+    el.className = "wst" + (w[i] > 0 ? " f" : w[i] < 0 ? " b" : "");
+    el.textContent = w[i] > 0 ? "▲ 前轉" : w[i] < 0 ? "▼ 後轉" : "停";
+  }
+}
+
+function manualTick() {
+  const v = MAN.spd;
+  let w = [0, 0, 0, 0];
+
+  if (S.estop) {
+    showWheels(w);
+    bleSend(`$D,0,0,0,0,${S.pan|0},${S.tilt|0}#`);
+    return;
+  }
+  if (MAN.wheel >= 0) {
+    w[MAN.wheel] = MAN.wdir * v;
+    bleSend(`$M,${w[0]},${w[1]},${w[2]},${w[3]}#`);
+  } else {
+    const [vx, vy, yaw] = actToVel(MAN.act, v);
+    w = mecanum(vx, vy, yaw).map(x => Math.sign(x));
+    bleSend(`$D,${vx},${vy},${yaw},0,${S.pan|0},${S.tilt|0}#`);
+  }
+  showWheels(w);
+}
+
+function manRelease() {
+  MAN.wheel = -1; MAN.wdir = 0; MAN.act = null;
+  document.querySelectorAll("#manPanel .mb.held").forEach(b => b.classList.remove("held"));
+}
+
+document.querySelectorAll("#manPanel .mb").forEach(btn => {
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    manRelease();
+    try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    btn.classList.add("held");
+    if (btn.dataset.wheel !== undefined) {
+      MAN.wheel = +btn.dataset.wheel; MAN.wdir = +btn.dataset.dir;
+      $("manHint").textContent = `只有「${WHEEL_NAME[MAN.wheel]}」輪會轉，輪子頂部應該往${MAN.wdir > 0 ? "車頭（前轉）" : "車尾（後轉）"}方向滾`;
+    } else {
+      MAN.act = btn.dataset.act;
+      $("manHint").textContent = `整車${ACT_NAME[MAN.act]}：對照左圖每顆輪子的方向`;
+    }
+    if (!S.connected) $("manHint").textContent = "⚠ 尚未連接小車，請先按左上「連接小車」";
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev =>
+    btn.addEventListener(ev, manRelease));
+  btn.addEventListener("contextmenu", e => e.preventDefault());
+});
+window.addEventListener("blur", manRelease);
+
+$("manSpd").oninput = e => { MAN.spd = +e.target.value; $("manSpdV").textContent = MAN.spd; };
+
+$("manBtn").onclick = () => {
+  S.manual = !S.manual;
+  manRelease();
+  S.vx = S.vy = S.yaw = 0;
+  S.locked = false;
+  document.body.classList.toggle("manual", S.manual);
+  $("manPanel").classList.toggle("hide", !S.manual);
+  $("manBtn").textContent = S.manual ? "回到自動" : "手動模式";
+  $("manBtn").classList.toggle("ok", S.manual);
+  if (S.estop) {            // 進出手動模式時順便解除緊急停止，避免按了沒反應
+    S.estop = false;
+    $("estopBtn").classList.remove("latched");
+    $("estopBtn").textContent = "停止";
+  }
+  showWheels([0, 0, 0, 0]);
+};
 
 function setNote(t, warn){
   if (S.note !== t) { S.note = t; $("status").textContent = t; }
