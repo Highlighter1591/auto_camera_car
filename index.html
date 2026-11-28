@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>AI 自動攝影車 — 取景大腦 v2.3 (固定高度版 + 手動測試 + 雲台測試)</title>
+<title>AI 自動攝影車 — 取景大腦 v2.4 (固定高度版 + 手動測試 + 雲台測試)</title>
 
 <!-- 鎖定版本：避免 CDN 更新造成展示當天掛掉。若載入失敗，把 @版本號 拿掉再試。 -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
@@ -50,8 +50,12 @@
   body.manual .modes, body.manual .status, body.manual .dock, body.manual .count{display:none!important}
   .man{top:calc(env(safe-area-inset-top) + 58px);bottom:calc(env(safe-area-inset-bottom) + 8px);left:8px;right:8px;
        background:rgba(12,12,16,.88);border:1px solid rgba(255,255,255,.18);border-radius:16px;backdrop-filter:blur(12px);
-       padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow:auto;user-select:none;-webkit-user-select:none;touch-action:none}
+       padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow-y:auto;-webkit-overflow-scrolling:touch;
+       user-select:none;-webkit-user-select:none;touch-action:pan-y}   /* 面板可上下滑；按鈕本身仍是 touch-action:none */
   .manHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
+  .tabs{display:flex;background:rgba(255,255,255,.08);border-radius:10px;padding:3px;gap:3px}
+  .tab{border:0;background:transparent;color:#fff;font-size:14px;font-weight:700;padding:7px 18px;border-radius:8px;cursor:pointer}
+  .tab.on{background:#00b4dc}
   .manHead .sub{opacity:.65;font-size:12px}
   .manHead label{margin-left:auto;display:flex;align-items:center;gap:8px}
   .manHead input{width:140px;accent-color:#00e5ff}
@@ -74,11 +78,12 @@
   .hint{font-size:12px;opacity:.8;text-align:center;max-width:260px;min-height:32px}
 
   /* ── 雲台測試 ── */
-  .gpad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,42px);gap:6px}
+  .gpad{display:grid;grid-template-columns:repeat(3,84px);grid-template-rows:repeat(3,54px);gap:8px}
   .gbtn{width:100%;height:100%;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(40,40,48,.95);
         color:#fff;font-size:13px;cursor:pointer;touch-action:none}
   .gbtn.held,.gbtn.on{background:#00b4dc;border-color:#00e5ff;font-weight:700}
-  .gslide{display:grid;grid-template-columns:34px 1fr 40px;align-items:center;gap:6px;font-size:12px;width:200px}
+  .gslide{display:grid;grid-template-columns:38px 1fr 44px;align-items:center;gap:8px;font-size:13px;width:min(300px,80vw)}
+  .gslide input{height:28px}
   .gslide input{width:100%;accent-color:#00e5ff}
   .gslide b{font-variant-numeric:tabular-nums;text-align:right}
 </style>
@@ -114,11 +119,14 @@
   <!-- 手動模式：按住才會轉，放開立刻停 -->
   <div id="manPanel" class="hud man hide">
     <div class="manHead">
-      <b>手動模式 · 馬達接線測試</b>
-      <span class="sub">按住才會轉，放開即停（請先把車架高，輪子懸空）</span>
-      <label>速度 <input id="manSpd" type="range" min="20" max="100" step="5" value="40"><span id="manSpdV">40</span></label>
+      <div class="tabs">
+        <button class="tab on" data-tab="wheel">車輪</button>
+        <button class="tab" data-tab="gim">雲台</button>
+      </div>
+      <span class="sub" id="manSub">按住才會轉，放開即停（請先把車架高，輪子懸空）</span>
+      <label id="manSpdBox">速度 <input id="manSpd" type="range" min="20" max="100" step="5" value="40"><span id="manSpdV">40</span></label>
     </div>
-    <div class="manBody">
+    <div class="manBody" id="tabWheel">
       <div class="manCol">
         <div class="manTitle">單輪測試（從車子上方看）</div>
         <div class="car">
@@ -156,8 +164,9 @@
         </div>
         <div id="manHint" class="hint">按住任一按鈕，左圖會顯示每顆輪子「應該」轉的方向，對照實際轉向</div>
       </div>
+    </div>
+    <div class="manBody hide" id="tabGim" style="align-items:center;align-content:center;gap:20px 28px">
       <div class="manCol">
-        <div class="manTitle">雲台</div>
         <div class="gpad">
           <div></div>
           <button class="gbtn" data-gt="1">▲ 上仰</button>
@@ -169,6 +178,8 @@
           <button class="gbtn" data-gt="-1">▼ 下俯</button>
           <div></div>
         </div>
+      </div>
+      <div class="manCol" id="gimRight" style="gap:14px">
         <label class="gslide">水平 <input id="gPan" type="range" step="1"><b id="gPanV">90°</b></label>
         <label class="gslide">俯仰 <input id="gTilt" type="range" step="1"><b id="gTiltV">90°</b></label>
       </div>
@@ -565,6 +576,33 @@ $("gSweep").onclick = () => {
     $("manHint").textContent = "掃描中：檢查雲台轉到兩端時線會不會被拉住、舵機會不會抖。再按一次停止";
   }
 };
+
+/* ── 分頁：車輪 / 雲台 ── */
+const TAB_SUB = {
+  wheel: "按住才會轉，放開即停（請先把車架高，輪子懸空）",
+  gim:   "按住方向鍵轉動，放開就停在該角度；滑桿可直接指定角度",
+};
+const TAB_HINT = {
+  wheel: "按住任一按鈕，左圖會顯示每顆輪子「應該」轉的方向，對照實際轉向",
+  gim:   "先按「置中」確認鏡頭正對車頭，再試四個方向與掃描",
+};
+function showTab(t) {
+  manRelease();
+  GIM.dp = GIM.dt = 0;
+  gimbalStopSweep();
+  document.querySelectorAll("#manPanel .gbtn.held").forEach(b => b.classList.remove("held"));
+  document.querySelectorAll("#manPanel .tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  $("tabWheel").classList.toggle("hide", t !== "wheel");
+  $("tabGim").classList.toggle("hide", t !== "gim");
+  $("manSpdBox").classList.toggle("hide", t !== "wheel");
+  $("manSub").textContent = TAB_SUB[t];
+  // 提示文字移到目前分頁裡
+  const hint = $("manHint");
+  (t === "wheel" ? document.querySelector("#tabWheel .manCol:last-child") : $("gimRight")).appendChild(hint);
+  hint.textContent = TAB_HINT[t];
+  $("manPanel").scrollTop = 0;
+}
+document.querySelectorAll("#manPanel .tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 gPan.oninput  = () => { gimbalStopSweep(); S.pan  = +gPan.value;  gimbalShow(); };
 gTilt.oninput = () => { gimbalStopSweep(); S.tilt = +gTilt.value; gimbalShow(); };
