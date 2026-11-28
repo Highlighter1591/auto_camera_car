@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>AI 自動攝影車 — 取景大腦 v2.2 (固定高度版 + 手動測試)</title>
+<title>AI 自動攝影車 — 取景大腦 v2.3 (固定高度版 + 手動測試 + 雲台測試)</title>
 
 <!-- 鎖定版本：避免 CDN 更新造成展示當天掛掉。若載入失敗，把 @版本號 拿掉再試。 -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
@@ -72,6 +72,15 @@
   .pad{display:grid;grid-template-columns:repeat(3,76px);grid-template-rows:repeat(3,46px);gap:6px}
   .pad .mb{width:100%;height:100%;min-width:0;font-size:13px}
   .hint{font-size:12px;opacity:.8;text-align:center;max-width:260px;min-height:32px}
+
+  /* ── 雲台測試 ── */
+  .gpad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,42px);gap:6px}
+  .gbtn{width:100%;height:100%;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(40,40,48,.95);
+        color:#fff;font-size:13px;cursor:pointer;touch-action:none}
+  .gbtn.held,.gbtn.on{background:#00b4dc;border-color:#00e5ff;font-weight:700}
+  .gslide{display:grid;grid-template-columns:34px 1fr 40px;align-items:center;gap:6px;font-size:12px;width:200px}
+  .gslide input{width:100%;accent-color:#00e5ff}
+  .gslide b{font-variant-numeric:tabular-nums;text-align:right}
 </style>
 </head>
 <body>
@@ -146,6 +155,22 @@
           <div></div>
         </div>
         <div id="manHint" class="hint">按住任一按鈕，左圖會顯示每顆輪子「應該」轉的方向，對照實際轉向</div>
+      </div>
+      <div class="manCol">
+        <div class="manTitle">雲台</div>
+        <div class="gpad">
+          <div></div>
+          <button class="gbtn" data-gt="1">▲ 上仰</button>
+          <div></div>
+          <button class="gbtn" data-gp="-1">◀ 左</button>
+          <button class="gbtn" id="gCenter">置中</button>
+          <button class="gbtn" data-gp="1">右 ▶</button>
+          <button class="gbtn" id="gSweep">掃描</button>
+          <button class="gbtn" data-gt="-1">▼ 下俯</button>
+          <div></div>
+        </div>
+        <label class="gslide">水平 <input id="gPan" type="range" step="1"><b id="gPanV">90°</b></label>
+        <label class="gslide">俯仰 <input id="gTilt" type="range" step="1"><b id="gTiltV">90°</b></label>
       </div>
     </div>
   </div>
@@ -422,6 +447,8 @@ function manualTick() {
   const v = MAN.spd;
   let w = [0, 0, 0, 0];
 
+  gimbalTick();
+
   if (S.estop) {
     showWheels(w);
     bleSend(`$D,0,0,0,0,${S.pan|0},${S.tilt|0}#`);
@@ -466,6 +493,84 @@ window.addEventListener("blur", manRelease);
 
 $("manSpd").oninput = e => { MAN.spd = +e.target.value; $("manSpdV").textContent = MAN.spd; };
 
+/* ── 雲台測試 ───────────────────────────────────────────
+   · 按住 ◀ ▶ ▲ ▼：每秒轉 60°；滑桿：直接指定角度；置中：回 90°
+   · 掃描：水平在左右極限之間來回、俯仰跟著上下，用來檢查行程與有沒有卡線
+   · 角度透過 $D 封包的 pan、tilt 欄位送出（韌體不用改）
+   · 方向相反時，把上面 TUNE 的 panInvert / tiltInvert 改成 true（自動模式也會一起修正）
+   ─────────────────────────────────────────────────────── */
+const GIM = { dp: 0, dt: 0, sweep: false, ph: 0, rate: 3 };   // rate：每 50 ms 轉幾度（60°/s）
+const gPan = $("gPan"), gTilt = $("gTilt");
+gPan.min = TUNE.panMin;   gPan.max = TUNE.panMax;
+gTilt.min = TUNE.tiltMin; gTilt.max = TUNE.tiltMax;
+
+function gimbalShow() {
+  gPan.value = S.pan | 0;  gTilt.value = S.tilt | 0;
+  $("gPanV").textContent  = (S.pan | 0) + "°";
+  $("gTiltV").textContent = (S.tilt | 0) + "°";
+}
+
+function gimbalTick() {
+  if (GIM.sweep) {
+    GIM.ph += 0.035;                                   // 約 9 秒來回一趟
+    const pc = (TUNE.panMin + TUNE.panMax) / 2,  pr = (TUNE.panMax - TUNE.panMin) / 2;
+    const tc = (TUNE.tiltMin + TUNE.tiltMax) / 2, tr = (TUNE.tiltMax - TUNE.tiltMin) / 2;
+    S.pan  = pc + pr * Math.sin(GIM.ph);
+    S.tilt = tc + tr * Math.sin(GIM.ph * 2);
+  } else {
+    // 「右」= 鏡頭往右、「上仰」= 鏡頭往上，與自動模式的方向定義一致
+    if (GIM.dp) S.pan  += GIM.dp * GIM.rate * (TUNE.panInvert  ? -1 : 1);
+    if (GIM.dt) S.tilt += GIM.dt * GIM.rate * (TUNE.tiltInvert ? -1 : 1);
+  }
+  S.pan  = clamp(S.pan,  TUNE.panMin,  TUNE.panMax);
+  S.tilt = clamp(S.tilt, TUNE.tiltMin, TUNE.tiltMax);
+  gimbalShow();
+}
+
+function gimbalStopSweep() {
+  GIM.sweep = false;
+  $("gSweep").classList.remove("on");
+}
+
+document.querySelectorAll("#manPanel .gbtn[data-gp], #manPanel .gbtn[data-gt]").forEach(btn => {
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    gimbalStopSweep();
+    try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    btn.classList.add("held");
+    GIM.dp = +(btn.dataset.gp || 0);
+    GIM.dt = +(btn.dataset.gt || 0);
+    const atLimit = "（到極限就會停，那是程式設定的安全範圍）";
+    $("manHint").textContent =
+      GIM.dp ? `雲台應該往${GIM.dp > 0 ? "右" : "左"}轉${atLimit}` : `鏡頭應該往${GIM.dt > 0 ? "上" : "下"}${atLimit}`;
+    if (!S.connected) $("manHint").textContent = "⚠ 尚未連接小車，請先按左上「連接小車」";
+  });
+  const up = () => { GIM.dp = GIM.dt = 0; btn.classList.remove("held"); };
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => btn.addEventListener(ev, up));
+  btn.addEventListener("contextmenu", e => e.preventDefault());
+});
+
+$("gCenter").onclick = () => {
+  gimbalStopSweep();
+  S.pan = TUNE.panCenter; S.tilt = TUNE.tiltCenter;
+  gimbalShow();
+  $("manHint").textContent = "雲台回到 90° / 90°：鏡頭應該正對車頭、保持水平。歪掉就調韌體的 PAN_TRIM / TILT_TRIM";
+};
+
+$("gSweep").onclick = () => {
+  GIM.sweep = !GIM.sweep;
+  $("gSweep").classList.toggle("on", GIM.sweep);
+  if (GIM.sweep) {
+    GIM.ph = Math.asin(clamp((S.pan - (TUNE.panMin + TUNE.panMax) / 2) / ((TUNE.panMax - TUNE.panMin) / 2), -1, 1));
+    $("manHint").textContent = "掃描中：檢查雲台轉到兩端時線會不會被拉住、舵機會不會抖。再按一次停止";
+  }
+};
+
+gPan.oninput  = () => { gimbalStopSweep(); S.pan  = +gPan.value;  gimbalShow(); };
+gTilt.oninput = () => { gimbalStopSweep(); S.tilt = +gTilt.value; gimbalShow(); };
+window.addEventListener("blur", () => { GIM.dp = GIM.dt = 0; });
+gimbalShow();
+
 $("manBtn").onclick = () => {
   S.manual = !S.manual;
   manRelease();
@@ -481,6 +586,9 @@ $("manBtn").onclick = () => {
     $("estopBtn").textContent = "停止";
   }
   showWheels([0, 0, 0, 0]);
+  GIM.dp = GIM.dt = 0;
+  gimbalStopSweep();
+  gimbalShow();
 };
 
 function setNote(t, warn){
