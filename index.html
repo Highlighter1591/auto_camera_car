@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>AI 自動攝影車 — 取景大腦 v2.4 (固定高度版 + 手動測試 + 雲台測試)</title>
+<title>AI 自動攝影車 — 取景大腦 v2.5 (固定高度版 + 手動測試 + 雲台測試)</title>
 
 <!-- 鎖定版本：避免 CDN 更新造成展示當天掛掉。若載入失敗，把 @版本號 拿掉再試。 -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
@@ -203,7 +203,7 @@
 const TUNE = {
   // ── 雲台（積分型視覺伺服：角度每秒變化 = K × 畫面誤差）
   panK: 55, tiltK: 45,          // 度/秒。太大會抖，太小追不上
-  panInvert: false,             // 舵機裝反就改 true
+  panInvert: true,              // 實測（11/29）：水平左右相反 → true
   tiltInvert: false,
   panMin: 15, panMax: 165, panCenter: 90,
   tiltMin: 45, tiltMax: 135, tiltCenter: 90,
@@ -367,7 +367,8 @@ function controlTick() {
     S.tilt = clamp(S.tilt + (TUNE.tiltInvert ? 1:-1) * TUNE.tiltK * ey * dt, TUNE.tiltMin, TUNE.tiltMax);
 
     /* ── (b) 車體轉向：跟隨雲台，讓雲台自然回正 ──── */
-    const panOff = S.pan - TUNE.panCenter;
+    // panOff > 0 代表「鏡頭往右」；舵機裝反時角度增減方向相反，要一起翻轉，車體才會往鏡頭那邊轉
+    const panOff = (S.pan - TUNE.panCenter) * (TUNE.panInvert ? -1 : 1);
     tyaw = clamp(TUNE.yawK * dead(panOff, TUNE.yawDead), -TUNE.yawMax, TUNE.yawMax);
 
     /* ── (c) 前後：靠軀幹長度控距離 ──────────────── */
@@ -513,6 +514,8 @@ $("manSpd").oninput = e => { MAN.spd = +e.target.value; $("manSpdV").textContent
 const GIM = { dp: 0, dt: 0, sweep: false, ph: 0, rate: 3 };   // rate：每 50 ms 轉幾度（60°/s）
 const gPan = $("gPan"), gTilt = $("gTilt");
 gPan.min = TUNE.panMin;   gPan.max = TUNE.panMax;
+gPan.style.direction  = TUNE.panInvert  ? "rtl" : "ltr";   // 滑桿往右拉 = 鏡頭往右
+gTilt.style.direction = TUNE.tiltInvert ? "rtl" : "ltr";
 gTilt.min = TUNE.tiltMin; gTilt.max = TUNE.tiltMax;
 
 function gimbalShow() {
