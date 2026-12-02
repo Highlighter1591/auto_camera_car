@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>AI 自動攝影車 — 取景大腦 v2.5 (固定高度版 + 手動測試 + 雲台測試)</title>
+<title>AI 自動攝影車 — 取景大腦 v2.6 (固定高度版 + 手動測試 + 雲台測試)</title>
 
 <!-- 鎖定版本：避免 CDN 更新造成展示當天掛掉。若載入失敗，把 @版本號 拿掉再試。 -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
@@ -84,6 +84,19 @@
   .gbtn.held,.gbtn.on{background:#00b4dc;border-color:#00e5ff;font-weight:700}
   .gslide{display:grid;grid-template-columns:38px 1fr 44px;align-items:center;gap:8px;font-size:13px;width:min(300px,80vw)}
   .gslide input{height:28px}
+
+  /* ── 走直線校正 ── */
+  .gcell{display:flex;flex-direction:column;align-items:center;gap:4px;background:rgba(255,255,255,.05);border-radius:10px;padding:6px 8px}
+  .gcell .glab{font-size:12px} .gcell .gval{font-weight:700;font-size:15px;font-variant-numeric:tabular-nums;color:#7fe9ff}
+  .gctl{display:flex;align-items:center;gap:4px}
+  .gctl input{width:72px;accent-color:#00e5ff}
+  .gctl button{width:34px;height:34px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(40,40,48,.95);color:#fff;font-size:18px;touch-action:manipulation}
+  .calCode{font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.2);
+           border-radius:8px;padding:6px 8px;max-width:340px;word-break:break-all;user-select:text;-webkit-user-select:text}
+  .calBtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center}
+  .sbtn{border:1px solid rgba(255,255,255,.25);background:rgba(40,40,48,.95);color:#fff;border-radius:8px;padding:6px 10px;font-size:12px}
+  .calSync{font-size:12px;opacity:.85}
+  .calSync.ok{color:#5be38a} .calSync.wait{color:#ffd166}
   .gslide input{width:100%;accent-color:#00e5ff}
   .gslide b{font-variant-numeric:tabular-nums;text-align:right}
 </style>
@@ -122,6 +135,7 @@
       <div class="tabs">
         <button class="tab on" data-tab="wheel">車輪</button>
         <button class="tab" data-tab="gim">雲台</button>
+        <button class="tab" data-tab="cal">直線</button>
       </div>
       <span class="sub" id="manSub">按住才會轉，放開即停（請先把車架高，輪子懸空）</span>
       <label id="manSpdBox">速度 <input id="manSpd" type="range" min="20" max="100" step="5" value="40"><span id="manSpdV">40</span></label>
@@ -182,6 +196,37 @@
       <div class="manCol" id="gimRight" style="gap:14px">
         <label class="gslide">水平 <input id="gPan" type="range" step="1"><b id="gPanV">90°</b></label>
         <label class="gslide">俯仰 <input id="gTilt" type="range" step="1"><b id="gTiltV">90°</b></label>
+      </div>
+    </div>
+
+    <!-- 走直線校正：即時調整四輪倍率（存在控制板 RAM，斷電消失 → 滿意後抄回韌體） -->
+    <div class="manBody hide" id="tabCal">
+      <div class="manCol">
+        <div class="manTitle">四輪速度倍率（把「比較快」的調小）</div>
+        <div class="car">
+          <div class="gcell" style="grid-column:1;grid-row:1" data-i="0"></div>
+          <div class="carBody">車頭 ↑</div>
+          <div class="gcell" style="grid-column:3;grid-row:1" data-i="1"></div>
+          <div class="gcell" style="grid-column:1;grid-row:2" data-i="2"></div>
+          <div class="gcell" style="grid-column:3;grid-row:2" data-i="3"></div>
+        </div>
+      </div>
+      <div class="manCol" id="calRight">
+        <div class="manTitle">按住測試（車放地上）</div>
+        <div class="pad" style="grid-template-rows:repeat(2,46px)">
+          <button class="mb" data-act="l">◀ 左移</button>
+          <button class="mb" data-act="f">▲ 前進</button>
+          <button class="mb" data-act="r">右移 ▶</button>
+          <div></div>
+          <button class="mb" data-act="b">▼ 後退</button>
+          <div></div>
+        </div>
+        <div class="calCode" id="calCode"></div>
+        <div class="calBtns">
+          <button class="sbtn" id="calCopy">複製這行</button>
+          <button class="sbtn" id="calReset">全部 100%</button>
+          <span class="calSync" id="calSync">—</span>
+        </div>
       </div>
     </div>
   </div>
@@ -338,7 +383,12 @@ async function bleSend(str) {
 }
 
 let lastTele = "";
-function onTelemetry(line) { lastTele = line.trim(); }
+function onTelemetry(line) {
+  line = line.trim();
+  if (line.startsWith("G,")) { onGainReply(line); return; }   // 走直線倍率回報
+  lastTele = line;
+}
+const CAL = { g: [100, 100, 100, 100], board: null, dirty: false, query: false };
 
 /* ═══════════════════════════════════════════════════════════
    4. 控制迴路（固定 20Hz，與視覺 FPS 解耦 → 控制板 watchdog 才穩）
@@ -435,7 +485,7 @@ function updateTele() {
    · 整車：送 $D,vx,vy,yaw,... → 與自動模式相同的麥克納姆運動學
    · 按住才送速度，放開送 0；手機每 50 ms 一包，控制板 300 ms 沒收到就停
    ═══════════════════════════════════════════════════════════ */
-const MAN = { wheel: -1, wdir: 0, act: null, spd: 40 };
+const MAN = { wheel: -1, wdir: 0, act: null, spd: 40, tab: "wheel" };
 const ACT_NAME = { f:"前進", b:"後退", l:"向左平移", r:"向右平移", cw:"原地右轉", ccw:"原地左轉" };
 const WHEEL_NAME = ["左前", "右前", "左後", "右後"];
 
@@ -460,6 +510,15 @@ function manualTick() {
   let w = [0, 0, 0, 0];
 
   gimbalTick();
+
+  // 走直線倍率有變動 → 這一輪先送倍率（少送一包運動指令沒關係，控制板 300 ms 才判定斷線）
+  if (CAL.dirty || CAL.query) {
+    const pkt = CAL.dirty ? `$G,${CAL.g.join(",")}#` : "$GQ#";
+    const wasDirty = CAL.dirty;
+    CAL.dirty = CAL.query = false;
+    bleSend(pkt).then(ok => { if (!ok) { if (wasDirty) CAL.dirty = true; else CAL.query = true; } });
+    return;
+  }
 
   if (S.estop) {
     showWheels(w);
@@ -493,7 +552,9 @@ document.querySelectorAll("#manPanel .mb").forEach(btn => {
       $("manHint").textContent = `只有「${WHEEL_NAME[MAN.wheel]}」輪會轉，輪子頂部應該往${MAN.wdir > 0 ? "車頭（前轉）" : "車尾（後轉）"}方向滾`;
     } else {
       MAN.act = btn.dataset.act;
-      $("manHint").textContent = `整車${ACT_NAME[MAN.act]}：對照左圖每顆輪子的方向`;
+      $("manHint").textContent = MAN.tab === "cal"
+        ? `整車${ACT_NAME[MAN.act]}：看車子有沒有偏，邊走邊調左邊的倍率`
+        : `整車${ACT_NAME[MAN.act]}：對照左圖每顆輪子的方向`;
     }
     if (!S.connected) $("manHint").textContent = "⚠ 尚未連接小車，請先按左上「連接小車」";
   });
@@ -584,12 +645,15 @@ $("gSweep").onclick = () => {
 const TAB_SUB = {
   wheel: "按住才會轉，放開即停（請先把車架高，輪子懸空）",
   gim:   "按住方向鍵轉動，放開就停在該角度；滑桿可直接指定角度",
+  cal:   "邊按住「前進」邊調倍率；調好後按「複製這行」貼回韌體",
 };
 const TAB_HINT = {
   wheel: "按住任一按鈕，左圖會顯示每顆輪子「應該」轉的方向，對照實際轉向",
   gim:   "先按「置中」確認鏡頭正對車頭，再試四個方向與掃描",
+  cal:   "車頭往右轉→調小 FL、RL｜往左轉→調小 FR、RR｜整台往右滑→調小 FL、RR｜往左滑→調小 FR、RL",
 };
 function showTab(t) {
+  MAN.tab = t;
   manRelease();
   GIM.dp = GIM.dt = 0;
   gimbalStopSweep();
@@ -597,15 +661,72 @@ function showTab(t) {
   document.querySelectorAll("#manPanel .tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $("tabWheel").classList.toggle("hide", t !== "wheel");
   $("tabGim").classList.toggle("hide", t !== "gim");
-  $("manSpdBox").classList.toggle("hide", t !== "wheel");
+  $("tabCal").classList.toggle("hide", t !== "cal");
+  $("manSpdBox").classList.toggle("hide", t === "gim");
   $("manSub").textContent = TAB_SUB[t];
+  if (t === "cal") { CAL.query = true; calRender(); }   // 進來時先問控制板目前的倍率
   // 提示文字移到目前分頁裡
   const hint = $("manHint");
-  (t === "wheel" ? document.querySelector("#tabWheel .manCol:last-child") : $("gimRight")).appendChild(hint);
+  ({ wheel: document.querySelector("#tabWheel .manCol:last-child"), gim: $("gimRight"), cal: $("calRight") })[t].appendChild(hint);
   hint.textContent = TAB_HINT[t];
   $("manPanel").scrollTop = 0;
 }
 document.querySelectorAll("#manPanel .tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+/* ── 走直線校正：四輪倍率 ───────────────────────────────
+   · 倍率以百分比存（50～100），改動後下一個 50 ms 送出 $G,fl,fr,rl,rr#
+   · 控制板回傳「G,…」→ 顯示「已同步」；倍率只存在控制板 RAM，斷電後回到韌體裡的 GAIN_xx
+   ─────────────────────────────────────────────────────── */
+const CAL_NAME = ["左前 FL", "右前 FR", "左後 RL", "右後 RR"];
+const calCells = [...document.querySelectorAll("#tabCal .gcell")];
+calCells.forEach(cell => {
+  const i = +cell.dataset.i;
+  cell.innerHTML =
+    `<div class="glab">${CAL_NAME[i]}</div><div class="gval" id="gv${i}">100%</div>` +
+    `<div class="gctl"><button data-d="-1">−</button>` +
+    `<input type="range" min="50" max="100" step="1" value="100" id="gs${i}">` +
+    `<button data-d="1">＋</button></div>`;
+  cell.querySelector("input").oninput = e => setGain(i, +e.target.value);
+  cell.querySelectorAll("button").forEach(b => b.onclick = () => setGain(i, CAL.g[i] + +b.dataset.d));
+});
+
+function calRender() {
+  CAL.g.forEach((g, i) => { $("gv" + i).textContent = g + "%"; $("gs" + i).value = g; });
+  const f = g => (g / 100).toFixed(2);
+  $("calCode").textContent =
+    `const float GAIN_FL = ${f(CAL.g[0])}, GAIN_FR = ${f(CAL.g[1])}, GAIN_RL = ${f(CAL.g[2])}, GAIN_RR = ${f(CAL.g[3])};`;
+  const same = CAL.board && CAL.board.every((g, i) => g === CAL.g[i]);
+  $("calSync").textContent = !S.connected ? "未連線" : same ? "控制板已同步 ✓" : "傳送中…";
+  $("calSync").className = "calSync " + (same ? "ok" : "wait");
+}
+
+function setGain(i, g) {
+  CAL.g[i] = Math.max(50, Math.min(100, Math.round(g)));
+  CAL.dirty = true;
+  calRender();
+}
+
+// 控制板回傳的「G,95,100,100,93」
+function onGainReply(line) {
+  const v = line.split(",").slice(1).map(Number);
+  if (v.length !== 4 || v.some(isNaN)) return;
+  CAL.board = v;
+  if (!CAL.dirty) CAL.g = v.slice();          // 以控制板為準（例如剛連線、或韌體已寫入新的 GAIN）
+  calRender();
+}
+
+$("calReset").onclick = () => { CAL.g = [100, 100, 100, 100]; CAL.dirty = true; calRender(); };
+$("calCopy").onclick = async () => {
+  const txt = $("calCode").textContent;
+  try { await navigator.clipboard.writeText(txt); $("calCopy").textContent = "已複製 ✓"; }
+  catch (_) {
+    const r = document.createRange(); r.selectNodeContents($("calCode"));
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    $("calCopy").textContent = "已選取，請長按複製";
+  }
+  setTimeout(() => $("calCopy").textContent = "複製這行", 2000);
+};
+calRender();
 
 gPan.oninput  = () => { gimbalStopSweep(); S.pan  = +gPan.value;  gimbalShow(); };
 gTilt.oninput = () => { gimbalStopSweep(); S.tilt = +gTilt.value; gimbalShow(); };
